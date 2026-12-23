@@ -64,11 +64,22 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 
 <section class="screen" id="security">
 <h2 class="section-title">SECURITY DESK</h2><p class="section-sub">Private copies of selected photos and videos stay on this device. Originals are not changed.</p>
+<div id="securityGate" class="card security-gate" role="group" aria-labelledby="securityGateTitle">
+<h3 id="securityGateTitle">VERIFY PIN</h3><p id="securityGateMessage" class="muted"></p>
+<div id="pinLengthRow"><label class="small" for="pinLength">NEW PIN LENGTH</label><select class="field" id="pinLength"><option value="4">4 digits</option><option value="6">6 digits</option></select></div>
+<div id="currentPinRow" hidden><label class="small" for="securityPin">CURRENT PIN</label><input class="field" id="securityPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off"></div>
+<div id="newPinRow" hidden><label class="small" for="securityNewPin">NEW PIN</label><input class="field" id="securityNewPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password"></div>
+<div id="confirmPinRow" hidden><label class="small" for="securityPinConfirm">CONFIRM PIN</label><input class="field" id="securityPinConfirm" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password"></div>
+<p id="securityMessage" class="small security-message" role="status" aria-live="polite"></p>
+<div class="btnrow"><button id="securitySubmit" class="btn" onclick="submitSecurityPin()">UNLOCK</button><button id="securityCancel" class="btn secondary" onclick="cancelPinAction()" hidden>CANCEL</button></div>
+</div>
+<div id="securityContent" hidden>
 <div class="media-tabs"><button id="photoTab" class="btn" onclick="showMediaKind('photo')">PHOTOS</button><button id="videoTab" class="btn secondary" onclick="showMediaKind('video')">VIDEOS</button><button id="trashTab" class="btn secondary" onclick="showMediaKind('trash')">TRASH</button></div>
 <div class="card"><h3 id="mediaHeading">PRIVATE PHOTOS</h3><p id="mediaDescription">Photos copied into this app's private storage.</p><div class="btnrow" id="mediaActions"><button id="addMediaButton" class="btn secondary" onclick="pickPrivacyMedia('photo')">ADD PHOTO</button></div><div id="privateMedia" class="media-grid"></div></div>
 <div class="card" style="margin-top:12px"><h3>▣ DOCUMENTS</h3><p>Select documents or other files for this session.</p><button class="btn secondary" onclick="pick('*/*')">SELECT FILES</button></div>
 <input id="filePicker" type="file" multiple hidden onchange="handleFiles(this.files)">
 <div class="card" style="margin-top:12px"><h3>SELECTED FILES</h3><div id="fileList" class="filelist muted">No files selected.</div></div>
+</div>
 </section>
 <div id="mediaViewer" class="media-viewer" hidden role="dialog" aria-modal="true" aria-label="Private media viewer" onclick="closeMediaViewer(event)"><button class="btn secondary media-viewer-close" onclick="closeMediaViewer()">CLOSE</button><div id="mediaViewerContent" class="media-viewer-content"></div></div>
 
@@ -82,7 +93,7 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 <h2 class="section-title">ABOUT / ADMIN PANEL</h2><p class="section-sub">App information and appearance controls.</p>
 <div class="card"><h3>DEVICE INFORMATION</h3><div class="item"><span>Platform</span><span id="platform">—</span></div><div class="item"><span>Screen</span><span id="screenSize">—</span></div><div class="item"><span>Language</span><span id="language">—</span></div><div class="item"><span>Online status</span><span id="online">—</span></div><p class="small">Browser-provided details only. Android hardware/RAM/ROM cannot be read reliably from this web app.</p></div>
 <div class="card" style="margin-top:12px"><h3>LIVE APPEARANCE</h3><div class="item"><label for="matrixToggle">Matrix rain</label><input class="toggle" id="matrixToggle" type="checkbox" checked onchange="settings.matrix=this.checked;saveSettings()"></div><div class="item"><label for="leafToggle">Floating leaves</label><input class="toggle" id="leafToggle" type="checkbox" checked onchange="settings.leaves=this.checked;saveSettings()"></div><div class="item"><label for="speed">Animation speed</label><select class="field" id="speed" style="width:auto;margin:0" onchange="settings.speed=Number(this.value);saveSettings()"><option value=".65">Slow</option><option value="1">Normal</option><option value="1.4">Fast</option></select></div><div class="btnrow"><button class="btn secondary" onclick="resetSettings()">RESET APPEARANCE</button></div></div>
-<div class="card" style="margin-top:12px"><h3>ABOUT CJ JIBON</h3><p>Version 1.0.0<br>LIVE MATRIX web prototype<br>Smart • Secure • Powerful</p></div>
+<div class="card" style="margin-top:12px"><h3>ABOUT CJ JIBON</h3><p>Version 1.0.1<br>LIVE MATRIX web prototype<br>Smart • Secure • Powerful</p></div>
 </section>
 </main>
 </div>
@@ -130,13 +141,68 @@ let privateMedia=[];
 let currentMediaKind='photo';
 let notes=JSON.parse(localStorage.getItem('cjjibon_notes')||'[]');
 let settings=Object.assign({matrix:true,leaves:true,speed:1},JSON.parse(localStorage.getItem('cjjibon_settings')||'{}'));
-function showScreen(id){document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.screen===id));}
+let securityMode='verify';
+function lockSecurity(){if(window.SecurityBridge)SecurityBridge.lock();$('securityContent').hidden=true;privateMedia=[];$('privateMedia').replaceChildren();if(!$('mediaViewer').hidden)closeMediaViewer();}
+function showScreen(id){if(id==='security')beginSecurityAccess();else lockSecurity();document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.screen===id));}
+function configureSecurityMode(mode,message=''){
+securityMode=mode;$('securityGate').hidden=false;$('securityContent').hidden=true;
+$('securityGateTitle').textContent=mode==='setup'?'CREATE SECURITY PIN':mode==='change'?'CHANGE SECURITY PIN':mode==='unavailable'?'SECURITY UNAVAILABLE':'VERIFY PIN';
+$('securityGateMessage').textContent=mode==='setup'?'Create a 4-digit or 6-digit PIN to protect this section.':mode==='verify'?'Enter your PIN to continue.':mode==='change'?'Verify your current PIN, then choose a new 4-digit or 6-digit PIN.':message;
+$('pinLengthRow').hidden=mode!=='setup'&&mode!=='change';$('currentPinRow').hidden=mode==='setup'||mode==='unavailable';$('newPinRow').hidden=mode!=='setup'&&mode!=='change';$('confirmPinRow').hidden=mode!=='setup'&&mode!=='change';
+$('securitySubmit').hidden=mode==='unavailable';$('securityCancel').hidden=mode!=='change';
+$('securitySubmit').textContent=mode==='setup'?'CREATE PIN':mode==='change'?'SAVE NEW PIN':'UNLOCK';
+$('securityMessage').textContent='';$('securityPin').value='';$('securityNewPin').value='';$('securityPinConfirm').value='';
+}
+function beginSecurityAccess(){
+if(!window.SecurityBridge){configureSecurityMode('unavailable','PIN protection requires the Android app.');return;}
+SecurityBridge.lock();const state=SecurityBridge.getState();
+if(state==='setup')configureSecurityMode('setup');else if(state==='locked')configureSecurityMode('verify');else configureSecurityMode('unavailable','Encrypted PIN data is unavailable. Reinstalling or clearing app data may be required.');
+}
+function showSecurityContent(){if(!window.SecurityBridge||!SecurityBridge.isAuthorized()){beginSecurityAccess();return;}$('securityGate').hidden=true;$('securityContent').hidden=false;showMediaKind(currentMediaKind);refreshPrivateMedia();}
+function setSecurityMessage(message){$('securityMessage').textContent=message;}
+function submitSecurityPin(){
+if(securityMode==='setup'){
+const pin=$('securityNewPin').value,confirm=$('securityPinConfirm').value,length=$('pinLength').value;
+if(pin.length!==Number(length)||!/^[0-9]+$/.test(pin)){setSecurityMessage('Enter a '+length+'-digit PIN.');return;}
+if(pin!==confirm){setSecurityMessage('The PIN entries do not match.');return;}
+const result=SecurityBridge.createPin(pin);
+if(result==='ok'){showSecurityContent();return;}
+setSecurityMessage(result==='already_set'?'A PIN already exists. Enter it to unlock.':'Unable to securely save the PIN. Try again.');
+if(result==='already_set')beginSecurityAccess();
+return;
+}
+if(securityMode==='verify'){
+const result=SecurityBridge.verifyPin($('securityPin').value);
+if(result==='ok'){showSecurityContent();return;}
+setSecurityMessage(result==='invalid'?'Incorrect PIN. Try again.':result==='setup'?'No PIN is set. Create one to continue.':'Unable to verify the PIN. Encrypted data may be unavailable.');
+if(result==='setup')beginSecurityAccess();
+return;
+}
+if(securityMode==='change'){
+const current=$('securityPin').value,pin=$('securityNewPin').value,confirm=$('securityPinConfirm').value,length=$('pinLength').value;
+if(pin.length!==Number(length)||!/^[0-9]+$/.test(pin)){setSecurityMessage('Enter a '+length+'-digit new PIN.');return;}
+if(pin!==confirm){setSecurityMessage('The new PIN entries do not match.');return;}
+const result=SecurityBridge.changePin(current,pin);
+if(result==='ok'){showSecurityContent();return;}
+setSecurityMessage(result==='invalid'?'Current PIN is incorrect.':'Unable to securely change the PIN. Try again.');
+}
+}
+function beginPinChange(){if(!SecurityBridge.isAuthorized()){beginSecurityAccess();return;}configureSecurityMode('change');}
+function cancelPinAction(){if(SecurityBridge.isAuthorized())showSecurityContent();else beginSecurityAccess();}
+function removeSecurityPin(){
+if(!SecurityBridge.isAuthorized()){beginSecurityAccess();return;}
+if(!confirm('Remove your Security PIN? You will need to create a new PIN before opening Security again.'))return;
+const result=SecurityBridge.removePin();
+if(result==='ok'){showScreen('home');return;}
+alert('The PIN could not be fully removed. Reopen Security and check its status.');
+beginSecurityAccess();
+}
 function pick(type){const p=$('filePicker');p.accept=type;p.click();}
 function handleFiles(files){selectedFiles=[...selectedFiles,...Array.from(files)];renderFiles();}
 function renderFiles(){$('fileCount').textContent=selectedFiles.length;$('fileList').innerHTML='';if(!selectedFiles.length){$('fileList').textContent='No files selected.';return;}selectedFiles.forEach((f,i)=>{const row=document.createElement('div');row.className='file-entry';const name=document.createElement('span');name.textContent=f.name+' ('+(f.size/1024).toFixed(1)+' KB)';const btn=document.createElement('button');btn.className='btn secondary';btn.textContent='PREVIEW';btn.onclick=()=>previewFile(f);row.append(name,btn);$('fileList').append(row);});}
 function showMediaKind(kind){currentMediaKind=kind;$('photoTab').className='btn '+(kind==='photo'?'':'secondary');$('videoTab').className='btn '+(kind==='video'?'':'secondary');$('trashTab').className='btn '+(kind==='trash'?'':'secondary');$('mediaHeading').textContent=kind==='photo'?'PRIVATE PHOTOS':kind==='video'?'PRIVATE VIDEOS':'RECENTLY DELETED';$('mediaDescription').textContent=kind==='trash'?'Deleted private media can be restored here.':'Private copies stored only inside this app.';$('mediaActions').hidden=kind==='trash';$('addMediaButton').textContent=kind==='photo'?'ADD PHOTO':'ADD VIDEO';$('addMediaButton').onclick=()=>pickPrivacyMedia(kind);renderPrivateMedia();}
 function pickPrivacyMedia(kind){if(!window.PrivacyStore){alert('Private media import is available in the Android app.');return;}window.PrivacyStore.pickMedia(kind);}
-function refreshPrivateMedia(){if(!window.PrivacyStore)return;try{privateMedia=JSON.parse(window.PrivacyStore.getMediaItems()||'[]');renderPrivateMedia();}catch(e){alert('Unable to load private media.');}}
+function refreshPrivateMedia(){if(!window.PrivacyStore||!window.SecurityBridge||!SecurityBridge.isAuthorized())return;try{privateMedia=JSON.parse(window.PrivacyStore.getMediaItems()||'[]');renderPrivateMedia();}catch(e){alert('Unable to load private media.');}}
 function renderPrivateMedia(){const grid=$('privateMedia');grid.replaceChildren();const items=privateMedia.filter(item=>currentMediaKind==='trash'?item.deleted:item.kind===currentMediaKind&&!item.deleted);if(!items.length){const empty=document.createElement('p');empty.className='muted media-empty';empty.textContent=currentMediaKind==='trash'?'Nothing in Trash.':currentMediaKind==='photo'?'No private photos yet.':'No private videos yet.';grid.append(empty);return;}items.forEach(item=>{const tile=document.createElement('div');tile.className='media-tile';const preview=document.createElement(item.kind==='photo'?'img':'video');preview.className='media-preview';if(item.kind==='photo')preview.src=item.url;else{preview.src=item.url;preview.preload='metadata';preview.playsInline=true;if(item.thumbnailUrl)preview.poster=item.thumbnailUrl;}preview.alt=item.name;preview.onclick=()=>openPrivateMedia(item);const name=document.createElement('span');name.className='media-name';name.textContent=item.name;const action=document.createElement('button');action.className='btn '+(currentMediaKind==='trash'?'secondary':'danger');action.textContent=currentMediaKind==='trash'?'RESTORE':'DELETE';action.onclick=()=>window.PrivacyStore.setDeleted(item.id,currentMediaKind!=='trash');tile.append(preview,name,action);grid.append(tile);});}
 function openPrivateMedia(item){const viewer=$('mediaViewer'),content=$('mediaViewerContent');content.replaceChildren();const media=document.createElement(item.kind==='photo'?'img':'video');media.src=item.url;media.alt=item.name;if(item.kind==='video'){media.controls=true;media.autoplay=true;media.playsInline=true;}content.append(media);viewer.hidden=false;}
 function closeMediaViewer(event){if(event&&event.target!==$('mediaViewer'))return;const viewer=$('mediaViewer');$('mediaViewerContent').replaceChildren();viewer.hidden=true;}
