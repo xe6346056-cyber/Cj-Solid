@@ -54,7 +54,7 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 <div class="terminal-shell" aria-label="CJ Jibon command terminal">
 <div class="terminal-titlebar"><div><div class="terminal-brand">CJ JIBON</div><div class="small">USER@CJSOLID:~$</div></div><div class="terminal-lights">● ● ●</div></div>
 <div class="terminal-body" id="terminalBody">
-<div class="terminal-history" id="terminalHistory"></div>
+<div class="terminal-history" id="terminalHistory" aria-live="polite"></div>
 <div class="terminal-prompt-row"><span class="terminal-prompt">USER@CJSOLID:~$</span><input id="terminalInput" class="terminal-input" autocomplete="off" spellcheck="false" aria-label="Terminal command"><span class="terminal-cursor" aria-hidden="true"></span><button class="btn terminal-run" id="terminalRun" type="button">RUN</button></div>
 <p class="terminal-help">Type <b>help</b> for commands. Enter executes.</p>
 </div>
@@ -172,28 +172,29 @@ window.onWifiPermissionResult=granted=>{if(granted){$('wifiMessage').textContent
 function requestWifiPermission(){if(!window.AppFeatures){return;}featureCall('requestWifiPermission');}
 function refreshMonitor(){if(!window.AppFeatures){$('monitorMessage').textContent='Device monitor values are available in the Android app.';return;}try{const data=JSON.parse(featureCall('getDeviceMonitor')||'{}');if(data.status!=='ok'){$('monitorMessage').textContent=data.message||'Unable to read device information.';return;}$('ramAvailable').textContent=formatBytes(data.ramAvailableBytes);$('ramUsed').textContent=formatBytes(data.ramUsedBytes);$('ramTotal').textContent=formatBytes(data.ramTotalBytes);$('cpuCores').textContent=String(data.cpuCores);$('cpuArchitecture').textContent=data.cpuArchitecture||'Unavailable';$('cpuLoad').textContent=data.cpuLoadAverage||'Unavailable';$('batteryLevel').textContent=data.batteryPercent>=0?data.batteryPercent+'%':'Unavailable';$('batteryCharging').textContent=data.charging?'Charging':'Not charging';$('storageAvailable').textContent=formatBytes(data.storageAvailableBytes);$('storageUsed').textContent=formatBytes(data.storageUsedBytes);$('storageTotal').textContent=formatBytes(data.storageTotalBytes);$('monitorMessage').textContent='Updated from Android system APIs.';}catch(e){$('monitorMessage').textContent='Unable to read live device information.';}}
 function refreshAppLock(){if(!window.AppFeatures)return;try{const apps=JSON.parse(featureCall('getInstalledApps')||'[]'),list=$('appLockList');list.replaceChildren();if(!apps.length){list.textContent='No launchable apps were found.';return;}apps.forEach(app=>{const row=document.createElement('div');row.className='item';const left=document.createElement('label');left.className='small';left.style.display='flex';left.style.alignItems='center';left.style.gap='8px';const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.className='toggle';checkbox.checked=app.protected;checkbox.onchange=()=>{featureCall('setProtectedApp',app.packageName,checkbox.checked);app.protected=checkbox.checked;$('appLockMessage').textContent=app.protected?'Protection selected: '+app.label:'Protection removed: '+app.label;};const name=document.createElement('span');name.textContent=app.label;left.append(checkbox,name);const launch=document.createElement('button');launch.className='btn secondary';launch.textContent='LAUNCH';launch.onclick=()=>{const pin=$('appLockPin').value;if(app.protected&&!/^[0-9]{4}$|^[0-9]{6}$/.test(pin)){$('appLockMessage').textContent='Enter the 4- or 6-digit Privacy PIN before launching this protected app.';return;}const result=app.protected?featureCall('authenticateAndLaunchApp',app.packageName,pin):featureCall('launchApp',app.packageName);$('appLockMessage').textContent=result==='ok'?'Opening '+app.label+'.':result==='invalid'||result==='setup'?'Incorrect or unavailable Privacy PIN.':result==='not_protected'?'This app is no longer protected.':'Could not open '+app.label+'.';};row.append(left,launch);list.append(row);});}catch(e){$('appLockList').textContent='Unable to load installed apps.';}}
+let terminalHistory=[];
 function initTerminal(){
-  if(!window.terminalHistory) window.terminalHistory=JSON.parse(localStorage.getItem('cjjibon_terminal_history')||'[]');
+  terminalHistory=JSON.parse(localStorage.getItem('cjjibon_terminal_history')||'[]');
+  if(!Array.isArray(terminalHistory))terminalHistory=[];
   renderTerminalHistory();
-  $('terminalRun').onclick=runTerminalCommand;
+  $('terminalRun').addEventListener('click',runTerminalCommand);
   $('terminalInput').addEventListener('keydown',event=>{
     if(event.key==='Enter'){event.preventDefault();runTerminalCommand();}
   });
 }
 function renderTerminalHistory(){
   const history=$('terminalHistory');if(!history)return;history.replaceChildren();
-  (window.terminalHistory||[]).forEach(entry=>{
+  terminalHistory.forEach(entry=>{
     const command=document.createElement('div');command.className='command';command.textContent='USER@CJSOLID:~$ '+entry.command;
     const result=document.createElement('div');result.className='result';result.textContent=entry.result;
     history.append(command,result);
   });
-  localStorage.setItem('cjjibon_terminal_history',JSON.stringify(window.terminalHistory||[]));
+  localStorage.setItem('cjjibon_terminal_history',JSON.stringify(terminalHistory));
   $('terminalBody').scrollTop=$('terminalBody').scrollHeight;
 }
 function appendTerminal(command,result){
-  if(!window.terminalHistory)window.terminalHistory=[];
-  window.terminalHistory.push({command,result});
-  if(window.terminalHistory.length>100)window.terminalHistory.shift();
+  terminalHistory.push({command,result});
+  if(terminalHistory.length>100)terminalHistory.shift();
   renderTerminalHistory();
 }
 function getMonitorData(){
@@ -204,9 +205,23 @@ function runTerminalCommand(){
   const input=$('terminalInput'),command=input.value.trim().toLowerCase();
   input.value='';
   if(!command)return;
-  if(command==='clear'){window.terminalHistory=[];localStorage.removeItem('cjjibon_terminal_history');renderTerminalHistory();return;}
+  if(command==='clear'){terminalHistory=[];localStorage.removeItem('cjjibon_terminal_history');renderTerminalHistory();return;}
   let result='';
-  if(command==='help')result='help - command list\\nwifi - Wi-Fi analyzer\\nspeed - network speed test\\nai - AI assistant status\\nfiles - private file desk\\nram - RAM usage\\nstorage - internal storage\\nbattery - battery status\\nqr - QR scanner and generator\\npassword - password generator\\nclipboard - clipboard manager\\nmonitor - live device monitor\\nlock - app lock\\nclear - clear history';
+  if(command==='help')result=[
+    'wifi - Wi-Fi information',
+    'speed - Internet speed test',
+    'ai - AI assistant',
+    'files - File manager',
+    'ram - RAM information',
+    'storage - Storage information',
+    'battery - Battery information',
+    'qr - QR Scanner & Generator',
+    'password - Password Generator',
+    'clipboard - Clipboard Manager',
+    'monitor - Live Device Monitor',
+    'lock - App Lock',
+    'clear - Clear terminal'
+  ].join('\n');
   else if(command==='wifi'){showScreen('wifi');refreshWifi();result='Opening Wi-Fi Analyzer.';}
   else if(command==='speed'){showScreen('tools');startSpeedTest();result='Starting the real network speed test.';}
   else if(command==='ai')result='AI assistant is unavailable: no AI backend is implemented in this app.';
@@ -219,7 +234,7 @@ function runTerminalCommand(){
   else if(command==='clipboard'){showScreen('tools');$('clipboardInput').focus();refreshClipboardEntries();result='Opening the Clipboard Manager.';}
   else if(command==='monitor'){showScreen('monitor');refreshMonitor();result='Opening the Live Device Monitor.';}
   else if(command==='lock'){showScreen('lock');refreshAppLock();result='Opening App Lock.';}
-  else result='Command not found: '+command+'. Type help for available commands.';
+  else result='Unknown command. Type help to see available commands.';
   appendTerminal(command,result);
 }
 function generateQr(){const text=$('qrInput').value;if(!text.trim()){ $('qrStatus').textContent='Enter text or a URL first.';return;}try{const image=featureCall('generateQr',text);if(!image)return;$('qrImage').src='data:image/png;base64,'+image;$('qrImage').hidden=false;$('qrStatus').textContent='QR code generated. Save or share it using the buttons above.';}catch(e){$('qrStatus').textContent=e.message||'Could not generate the QR code.';}}
