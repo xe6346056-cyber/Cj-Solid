@@ -28,6 +28,22 @@ main{padding:17px}.screen{display:none;animation:appear .25s ease}.screen.active
 hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 @media(max-width:420px){main{padding:12px}.grid{gap:8px}.card{padding:12px}.hero{padding:22px 10px}}
 </style>
+<style>
+.media-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0}
+.media-tabs .btn{padding:10px 6px}
+.media-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:12px}
+.media-tile{min-width:0;background:#001006;border:1px solid var(--line);border-radius:12px;padding:8px;overflow:hidden}
+.media-preview{display:block;width:100%;height:130px;object-fit:cover;border-radius:8px;background:#020803;cursor:pointer}
+.media-name{display:block;margin:8px 0;font-size:11px;overflow-wrap:anywhere}
+.media-tile .btn{padding:8px 9px;font-size:10px}
+.media-empty{grid-column:1/-1}
+.media-viewer[hidden]{display:none}
+.media-viewer{position:fixed;inset:0;z-index:20;background:#000e;display:flex;align-items:center;justify-content:center;padding:18px}
+.media-viewer-content{max-width:100%;max-height:85vh;display:flex;align-items:center;justify-content:center}
+.media-viewer-content img,.media-viewer-content video{display:block;max-width:100%;max-height:80vh}
+.media-viewer-close{position:absolute;top:calc(12px + env(safe-area-inset-top));right:14px;z-index:1}
+@media(max-width:360px){.media-grid{gap:6px}.media-preview{height:105px}}
+</style>
 </head>
 <body>
 <canvas id="matrix"></canvas><canvas id="leaves"></canvas>
@@ -47,16 +63,14 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 </section>
 
 <section class="screen" id="security">
-<h2 class="section-title">SECURITY DESK</h2><p class="section-sub">Choose local files to preview them in this session.</p>
-<div class="grid">
-<div class="card"><h3>▣ PHOTOS</h3><p>Select image files and preview them.</p><button class="btn secondary" onclick="pick('image/*')">SELECT PHOTOS</button></div>
-<div class="card"><h3>▣ VIDEOS</h3><p>Select video files for local preview.</p><button class="btn secondary" onclick="pick('video/*')">SELECT VIDEOS</button></div>
-<div class="card"><h3>▣ DOCUMENTS</h3><p>Select documents or other files.</p><button class="btn secondary" onclick="pick('*/*')">SELECT FILES</button></div>
-<div class="card"><h3>▣ PRIVACY</h3><p>Browser demo only. This does not encrypt or lock your files.</p><span class="pill">LOCAL SESSION</span></div>
-</div>
+<h2 class="section-title">SECURITY DESK</h2><p class="section-sub">Private copies of selected photos and videos stay on this device. Originals are not changed.</p>
+<div class="media-tabs"><button id="photoTab" class="btn" onclick="showMediaKind('photo')">PHOTOS</button><button id="videoTab" class="btn secondary" onclick="showMediaKind('video')">VIDEOS</button><button id="trashTab" class="btn secondary" onclick="showMediaKind('trash')">TRASH</button></div>
+<div class="card"><h3 id="mediaHeading">PRIVATE PHOTOS</h3><p id="mediaDescription">Photos copied into this app's private storage.</p><div class="btnrow" id="mediaActions"><button id="addMediaButton" class="btn secondary" onclick="pickPrivacyMedia('photo')">ADD PHOTO</button></div><div id="privateMedia" class="media-grid"></div></div>
+<div class="card" style="margin-top:12px"><h3>▣ DOCUMENTS</h3><p>Select documents or other files for this session.</p><button class="btn secondary" onclick="pick('*/*')">SELECT FILES</button></div>
 <input id="filePicker" type="file" multiple hidden onchange="handleFiles(this.files)">
 <div class="card" style="margin-top:12px"><h3>SELECTED FILES</h3><div id="fileList" class="filelist muted">No files selected.</div></div>
 </section>
+<div id="mediaViewer" class="media-viewer" hidden role="dialog" aria-modal="true" aria-label="Private media viewer" onclick="closeMediaViewer(event)"><button class="btn secondary media-viewer-close" onclick="closeMediaViewer()">CLOSE</button><div id="mediaViewerContent" class="media-viewer-content"></div></div>
 
 <section class="screen" id="notes">
 <h2 class="section-title">NOTIFICATION / NOTES</h2><p class="section-sub">Create notes and keep them in this browser on this device.</p>
@@ -81,12 +95,23 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 <script>
 const $=id=>document.getElementById(id);
 let selectedFiles=[];
+let privateMedia=[];
+let currentMediaKind='photo';
 let notes=JSON.parse(localStorage.getItem('cjjibon_notes')||'[]');
 let settings=Object.assign({matrix:true,leaves:true,speed:1},JSON.parse(localStorage.getItem('cjjibon_settings')||'{}'));
 function showScreen(id){document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.screen===id));}
 function pick(type){const p=$('filePicker');p.accept=type;p.click();}
 function handleFiles(files){selectedFiles=[...selectedFiles,...Array.from(files)];renderFiles();}
 function renderFiles(){$('fileCount').textContent=selectedFiles.length;$('fileList').innerHTML='';if(!selectedFiles.length){$('fileList').textContent='No files selected.';return;}selectedFiles.forEach((f,i)=>{const row=document.createElement('div');row.className='file-entry';const name=document.createElement('span');name.textContent=f.name+' ('+(f.size/1024).toFixed(1)+' KB)';const btn=document.createElement('button');btn.className='btn secondary';btn.textContent='PREVIEW';btn.onclick=()=>previewFile(f);row.append(name,btn);$('fileList').append(row);});}
+function showMediaKind(kind){currentMediaKind=kind;$('photoTab').className='btn '+(kind==='photo'?'':'secondary');$('videoTab').className='btn '+(kind==='video'?'':'secondary');$('trashTab').className='btn '+(kind==='trash'?'':'secondary');$('mediaHeading').textContent=kind==='photo'?'PRIVATE PHOTOS':kind==='video'?'PRIVATE VIDEOS':'RECENTLY DELETED';$('mediaDescription').textContent=kind==='trash'?'Deleted private media can be restored here.':'Private copies stored only inside this app.';$('mediaActions').hidden=kind==='trash';$('addMediaButton').textContent=kind==='photo'?'ADD PHOTO':'ADD VIDEO';$('addMediaButton').onclick=()=>pickPrivacyMedia(kind);renderPrivateMedia();}
+function pickPrivacyMedia(kind){if(!window.PrivacyStore){alert('Private media import is available in the Android app.');return;}window.PrivacyStore.pickMedia(kind);}
+function refreshPrivateMedia(){if(!window.PrivacyStore)return;try{privateMedia=JSON.parse(window.PrivacyStore.getMediaItems()||'[]');renderPrivateMedia();}catch(e){alert('Unable to load private media.');}}
+function renderPrivateMedia(){const grid=$('privateMedia');grid.replaceChildren();const items=privateMedia.filter(item=>currentMediaKind==='trash'?item.deleted:item.kind===currentMediaKind&&!item.deleted);if(!items.length){const empty=document.createElement('p');empty.className='muted media-empty';empty.textContent=currentMediaKind==='trash'?'Nothing in Trash.':currentMediaKind==='photo'?'No private photos yet.':'No private videos yet.';grid.append(empty);return;}items.forEach(item=>{const tile=document.createElement('div');tile.className='media-tile';const preview=document.createElement(item.kind==='photo'?'img':'video');preview.className='media-preview';if(item.kind==='photo')preview.src=item.url;else{preview.src=item.url;preview.preload='metadata';preview.playsInline=true;if(item.thumbnailUrl)preview.poster=item.thumbnailUrl;}preview.alt=item.name;preview.onclick=()=>openPrivateMedia(item);const name=document.createElement('span');name.className='media-name';name.textContent=item.name;const action=document.createElement('button');action.className='btn '+(currentMediaKind==='trash'?'secondary':'danger');action.textContent=currentMediaKind==='trash'?'RESTORE':'DELETE';action.onclick=()=>window.PrivacyStore.setDeleted(item.id,currentMediaKind!=='trash');tile.append(preview,name,action);grid.append(tile);});}
+function openPrivateMedia(item){const viewer=$('mediaViewer'),content=$('mediaViewerContent');content.replaceChildren();const media=document.createElement(item.kind==='photo'?'img':'video');media.src=item.url;media.alt=item.name;if(item.kind==='video'){media.controls=true;media.autoplay=true;media.playsInline=true;}content.append(media);viewer.hidden=false;}
+function closeMediaViewer(event){if(event&&event.target!==$('mediaViewer'))return;const viewer=$('mediaViewer');$('mediaViewerContent').replaceChildren();viewer.hidden=true;}
+function closePrivacyViewerIfOpen(){if($('mediaViewer').hidden)return false;closeMediaViewer();return true;}
+window.onPrivacyMediaChanged=refreshPrivateMedia;
+window.onPrivacyMediaError=message=>alert(message);
 function previewFile(file){const url=URL.createObjectURL(file);const w=window.open();if(!w){alert('Allow pop-ups to preview this file.');URL.revokeObjectURL(url);return;}const img=file.type.startsWith('image/');const vid=file.type.startsWith('video/');if(img)w.document.write('<title>Preview</title><img style="max-width:100%;height:auto" src="'+url+'">');else if(vid)w.document.write('<title>Preview</title><video controls autoplay style="max-width:100%;width:100%" src="'+url+'"></video>');else w.document.write('<title>File</title><p>Selected file: '+escapeHtml(file.name)+'</p><p>Browser preview may not support this file type.</p><a href="'+url+'" download="'+encodeURIComponent(file.name)+'">Download file</a>');}
 function escapeHtml(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function saveNote(){const title=$('noteTitle').value.trim(),body=$('noteBody').value.trim();if(!title||!body){alert('Enter both a title and note content.');return;}notes.unshift({id:Date.now(),title,body,created:new Date().toLocaleString()});localStorage.setItem('cjjibon_notes',JSON.stringify(notes));clearNoteForm();renderNotes();}
@@ -97,7 +122,8 @@ function saveSettings(){localStorage.setItem('cjjibon_settings',JSON.stringify(s
 function resetSettings(){settings={matrix:true,leaves:true,speed:1};saveSettings();}
 function updateDeviceInfo(){$('platform').textContent=navigator.platform||'Not provided';$('screenSize').textContent=screen.width+' × '+screen.height;$('language').textContent=navigator.language||'Unknown';$('online').textContent=navigator.onLine?'ONLINE':'OFFLINE';}
 window.addEventListener('online',updateDeviceInfo);window.addEventListener('offline',updateDeviceInfo);
-renderNotes();renderFiles();saveSettings();updateDeviceInfo();
+renderNotes();renderFiles();saveSettings();updateDeviceInfo();refreshPrivateMedia();showMediaKind('photo');
+window.addEventListener('keydown',event=>{if(event.key==='Escape')closeMediaViewer();});
 function tickClock(){$('clock').textContent=new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});}
 tickClock();setInterval(tickClock,1000);
 

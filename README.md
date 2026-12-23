@@ -15,8 +15,10 @@ Package: `com.cjjibon.livematrix`
 Version: `1.0.0`
 
 ## Current scope
-The Matrix animation, poster, dashboard, browser-local notes, and file picker/preview are included.
-The Security screen is not a real encrypted vault or app-lock. This is a debug build and is not signed for Play Store release.
+The Matrix animation, poster, dashboard, browser-local notes, and Documents file picker/preview are included.
+The Security screen imports photos and videos through Android's system picker and copies them into the app's private, no-backup storage. It includes in-app viewing/playback, video thumbnails, and a recoverable Trash. Removing an item from the library does not delete the original or the private copy.
+
+Private media is app-private but is not encrypted and is not protected by an app lock. The picker grants access only to media the user selects; the app does not request broad photo/video storage permissions. This is a debug build and is not signed for Play Store release.
 
 
 ## Launcher poster
