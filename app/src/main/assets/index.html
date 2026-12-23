@@ -25,6 +25,7 @@ main{padding:17px}.screen{display:none;animation:appear .25s ease}.screen.active
 .note{border:1px solid var(--line);padding:12px;border-radius:12px;margin-top:9px;background:#001006}.note h4{margin:0 0 5px;color:var(--green);font-size:13px}.note p{font-size:11px;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 .small{font-size:10px;color:var(--muted)}.terminal{font:12px/1.65 ui-monospace,monospace;background:#000;border:1px solid var(--line);border-radius:12px;padding:12px;min-height:130px;color:#8cff7c;white-space:pre-wrap;overflow-wrap:anywhere}.terminal-row{display:flex;gap:7px}.terminal-row input{flex:1;min-width:0}
 .toggle{accent-color:var(--green);width:18px;height:18px;vertical-align:middle}
+[hidden]{display:none!important}.security-gate{max-width:480px;margin:12px auto}.security-gate .field{font-size:16px;letter-spacing:5px}.security-message{min-height:17px;color:#ffaaaa}
 hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 @media(max-width:420px){main{padding:12px}.grid{gap:8px}.card{padding:12px}.hero{padding:22px 10px}}
 </style>
@@ -47,15 +48,27 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 </section>
 
 <section class="screen" id="security">
-<h2 class="section-title">SECURITY DESK</h2><p class="section-sub">Choose local files to preview them in this session.</p>
+<h2 class="section-title">SECURITY DESK</h2><p class="section-sub">Your private security space is protected by your PIN.</p>
+<div id="securityGate" class="card security-gate" role="group" aria-labelledby="securityGateTitle">
+<h3 id="securityGateTitle">VERIFY PIN</h3><p id="securityGateMessage" class="muted"></p>
+<div id="pinLengthRow"><label class="small" for="pinLength">NEW PIN LENGTH</label><select class="field" id="pinLength"><option value="4">4 digits</option><option value="6">6 digits</option></select></div>
+<div id="currentPinRow" hidden><label class="small" for="securityPin">CURRENT PIN</label><input class="field" id="securityPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off"></div>
+<div id="newPinRow" hidden><label class="small" for="securityNewPin">NEW PIN</label><input class="field" id="securityNewPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password"></div>
+<div id="confirmPinRow" hidden><label class="small" for="securityPinConfirm">CONFIRM PIN</label><input class="field" id="securityPinConfirm" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password"></div>
+<p id="securityMessage" class="small security-message" role="status" aria-live="polite"></p>
+<div class="btnrow"><button id="securitySubmit" class="btn" onclick="submitSecurityPin()">UNLOCK</button><button id="securityCancel" class="btn secondary" onclick="cancelPinAction()" hidden>CANCEL</button></div>
+</div>
+<div id="securityContent" hidden>
+<div class="card"><h3>PIN SETTINGS</h3><p>Your PIN is encrypted with a key stored in Android Keystore.</p><div class="btnrow"><button class="btn secondary" onclick="beginPinChange()">CHANGE PIN</button><button class="btn danger" onclick="removeSecurityPin()">REMOVE PIN</button></div></div>
 <div class="grid">
 <div class="card"><h3>▣ PHOTOS</h3><p>Select image files and preview them.</p><button class="btn secondary" onclick="pick('image/*')">SELECT PHOTOS</button></div>
 <div class="card"><h3>▣ VIDEOS</h3><p>Select video files for local preview.</p><button class="btn secondary" onclick="pick('video/*')">SELECT VIDEOS</button></div>
 <div class="card"><h3>▣ DOCUMENTS</h3><p>Select documents or other files.</p><button class="btn secondary" onclick="pick('*/*')">SELECT FILES</button></div>
-<div class="card"><h3>▣ PRIVACY</h3><p>Browser demo only. This does not encrypt or lock your files.</p><span class="pill">LOCAL SESSION</span></div>
+<div class="card"><h3>▣ PRIVACY</h3><p>PIN verification protects access to this section. Selected files are available only in this session.</p><span class="pill">PIN PROTECTED</span></div>
 </div>
 <input id="filePicker" type="file" multiple hidden onchange="handleFiles(this.files)">
 <div class="card" style="margin-top:12px"><h3>SELECTED FILES</h3><div id="fileList" class="filelist muted">No files selected.</div></div>
+</div>
 </section>
 
 <section class="screen" id="notes">
@@ -83,7 +96,62 @@ const $=id=>document.getElementById(id);
 let selectedFiles=[];
 let notes=JSON.parse(localStorage.getItem('cjjibon_notes')||'[]');
 let settings=Object.assign({matrix:true,leaves:true,speed:1},JSON.parse(localStorage.getItem('cjjibon_settings')||'{}'));
-function showScreen(id){document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.screen===id));}
+let securityMode='verify';
+function lockSecurity(){if(window.SecurityBridge)SecurityBridge.lock();$('securityContent').hidden=true;}
+function showScreen(id){if(id==='security')beginSecurityAccess();else lockSecurity();document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.screen===id));}
+function configureSecurityMode(mode,message=''){
+securityMode=mode;$('securityGate').hidden=false;$('securityContent').hidden=true;
+$('securityGateTitle').textContent=mode==='setup'?'CREATE SECURITY PIN':mode==='change'?'CHANGE SECURITY PIN':mode==='unavailable'?'SECURITY UNAVAILABLE':'VERIFY PIN';
+$('securityGateMessage').textContent=mode==='setup'?'Create a 4-digit or 6-digit PIN to protect this section.':mode==='verify'?'Enter your PIN to continue.':mode==='change'?'Verify your current PIN, then choose a new 4-digit or 6-digit PIN.':message;
+$('pinLengthRow').hidden=mode!=='setup'&&mode!=='change';$('currentPinRow').hidden=mode==='setup'||mode==='unavailable';$('newPinRow').hidden=mode!=='setup'&&mode!=='change';$('confirmPinRow').hidden=mode!=='setup'&&mode!=='change';
+$('securitySubmit').hidden=mode==='unavailable';$('securityCancel').hidden=mode!=='change';
+$('securitySubmit').textContent=mode==='setup'?'CREATE PIN':mode==='change'?'SAVE NEW PIN':'UNLOCK';
+$('securityMessage').textContent='';$('securityPin').value='';$('securityNewPin').value='';$('securityPinConfirm').value='';
+}
+function beginSecurityAccess(){
+if(!window.SecurityBridge){configureSecurityMode('unavailable','PIN protection requires the Android app.');return;}
+SecurityBridge.lock();const state=SecurityBridge.getState();
+if(state==='setup')configureSecurityMode('setup');else if(state==='locked')configureSecurityMode('verify');else configureSecurityMode('unavailable','Encrypted PIN data is unavailable. Reinstalling or clearing app data may be required.');
+}
+function showSecurityContent(){if(!window.SecurityBridge||!SecurityBridge.isAuthorized()){beginSecurityAccess();return;}$('securityGate').hidden=true;$('securityContent').hidden=false;}
+function setSecurityMessage(message){$('securityMessage').textContent=message;}
+function submitSecurityPin(){
+if(securityMode==='setup'){
+const pin=$('securityNewPin').value,confirm=$('securityPinConfirm').value,length=$('pinLength').value;
+if(pin.length!==Number(length)||!/^[0-9]+$/.test(pin)){setSecurityMessage('Enter a '+length+'-digit PIN.');return;}
+if(pin!==confirm){setSecurityMessage('The PIN entries do not match.');return;}
+const result=SecurityBridge.createPin(pin);
+if(result==='ok'){showSecurityContent();return;}
+setSecurityMessage(result==='already_set'?'A PIN already exists. Enter it to unlock.':'Unable to securely save the PIN. Try again.');
+if(result==='already_set')beginSecurityAccess();
+return;
+}
+if(securityMode==='verify'){
+const result=SecurityBridge.verifyPin($('securityPin').value);
+if(result==='ok'){showSecurityContent();return;}
+setSecurityMessage(result==='invalid'?'Incorrect PIN. Try again.':result==='setup'?'No PIN is set. Create one to continue.':'Unable to verify the PIN. Encrypted data may be unavailable.');
+if(result==='setup')beginSecurityAccess();
+return;
+}
+if(securityMode==='change'){
+const current=$('securityPin').value,pin=$('securityNewPin').value,confirm=$('securityPinConfirm').value,length=$('pinLength').value;
+if(pin.length!==Number(length)||!/^[0-9]+$/.test(pin)){setSecurityMessage('Enter a '+length+'-digit new PIN.');return;}
+if(pin!==confirm){setSecurityMessage('The new PIN entries do not match.');return;}
+const result=SecurityBridge.changePin(current,pin);
+if(result==='ok'){showSecurityContent();return;}
+setSecurityMessage(result==='invalid'?'Current PIN is incorrect.':'Unable to securely change the PIN. Try again.');
+}
+}
+function beginPinChange(){if(!SecurityBridge.isAuthorized()){beginSecurityAccess();return;}configureSecurityMode('change');}
+function cancelPinAction(){if(SecurityBridge.isAuthorized())showSecurityContent();else beginSecurityAccess();}
+function removeSecurityPin(){
+if(!SecurityBridge.isAuthorized()){beginSecurityAccess();return;}
+if(!confirm('Remove your Security PIN? You will need to create a new PIN before opening Security again.'))return;
+const result=SecurityBridge.removePin();
+if(result==='ok'){showScreen('home');return;}
+alert('The PIN could not be fully removed. Reopen Security and check its status.');
+beginSecurityAccess();
+}
 function pick(type){const p=$('filePicker');p.accept=type;p.click();}
 function handleFiles(files){selectedFiles=[...selectedFiles,...Array.from(files)];renderFiles();}
 function renderFiles(){$('fileCount').textContent=selectedFiles.length;$('fileList').innerHTML='';if(!selectedFiles.length){$('fileList').textContent='No files selected.';return;}selectedFiles.forEach((f,i)=>{const row=document.createElement('div');row.className='file-entry';const name=document.createElement('span');name.textContent=f.name+' ('+(f.size/1024).toFixed(1)+' KB)';const btn=document.createElement('button');btn.className='btn secondary';btn.textContent='PREVIEW';btn.onclick=()=>previewFile(f);row.append(name,btn);$('fileList').append(row);});}
