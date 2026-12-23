@@ -269,7 +269,7 @@ public class MainActivity extends Activity {
             if (frame != null) frame.recycle();
             try {
                 retriever.release();
-            } catch (RuntimeException ignored) {
+            } catch (IOException ignored) {
                 // The selected video remains usable even if thumbnail extraction is unsupported.
             }
         }
@@ -305,8 +305,8 @@ public class MainActivity extends Activity {
         for (int i = 0; i < stored.length(); i++) {
             JSONObject item = stored.optJSONObject(i);
             if (item == null) continue;
-            JSONObject viewItem = new JSONObject(item.toString());
             try {
+                JSONObject viewItem = new JSONObject(item.toString());
                 String id = item.getString("id");
                 viewItem.put("url", "https://" + APP_HOST + "/media/" + id);
                 if (item.has("thumbnail")) {
