@@ -40,13 +40,14 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = callback;
-                Intent intent = params.createIntent();
                 try {
+                    Intent intent = params.createIntent();
                     startActivityForResult(intent, FILE_REQUEST);
                     return true;
                 } catch (Exception e) {
+                    callback.onReceiveValue(null);
                     fileCallback = null;
-                    return false;
+                    return true;
                 }
             }
         });
