@@ -4,12 +4,26 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.widget.Toast;
+import androidx.core.content.FileProvider;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.EncodeHintType;
+import com.google.zxing.MultiFormatWriter;
+import com.google.zxing.WriterException;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.integration.android.IntentIntegrator;
+import com.google.zxing.integration.android.IntentResult;
+import com.journeyapps.barcodescanner.CaptureActivity;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -30,28 +44,42 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.security.SecureRandom;
 import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.io.ByteArrayOutputStream;
+import android.util.Base64;
 
 public class MainActivity extends Activity {
     private static final int FILE_REQUEST = 1001;
     private static final int PHOTO_PICK_REQUEST = 1002;
     private static final int VIDEO_PICK_REQUEST = 1003;
+    private static final int QR_SCAN_REQUEST = 1004;
+    private static final int QR_SAVE_REQUEST = 1005;
     private static final String APP_HOST = "cj-privacy.local";
     private static final String PREFS_NAME = "private_media";
     private static final String ITEMS_KEY = "items";
+    private static final String CLIP_PREFS_NAME = "clipboard_manager";
+    private static final String CLIP_ITEMS_KEY = "entries";
 
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
     private final ExecutorService mediaExecutor = Executors.newSingleThreadExecutor();
     private File mediaDirectory;
     private SharedPreferences mediaPreferences;
+    private SharedPreferences clipPreferences;
+    private volatile byte[] lastQrPng;
+    private final ExecutorService networkExecutor = Executors.newSingleThreadExecutor();
+    private final SecureRandom secureRandom = new SecureRandom();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -64,6 +92,7 @@ public class MainActivity extends Activity {
             throw new IllegalStateException("Unable to create private media storage");
         }
         mediaPreferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        clipPreferences = getSharedPreferences(CLIP_PREFS_NAME, MODE_PRIVATE);
 
         webView = new WebView(this);
         webView.setBackgroundColor(0xFF020803);
@@ -74,6 +103,7 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(true);
         settings.setMediaPlaybackRequiresUserGesture(true);
         webView.addJavascriptInterface(new PrivacyBridge(), "PrivacyStore");
+        webView.addJavascriptInterface(new AppBridge(), "AppFeatures");
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -131,6 +161,244 @@ public class MainActivity extends Activity {
         }
     }
 
+    private final class AppBridge {
+        @JavascriptInterface
+        public String generateQr(String text) {
+            if (text == null || text.trim().isEmpty() || text.length() > 2000) {
+                throw new IllegalArgumentException("Enter text up to 2,000 characters.");
+            }
+            try {
+                Map<EncodeHintType, Object> hints = new EnumMap<>(EncodeHintType.class);
+                hints.put(EncodeHintType.MARGIN, 2);
+                BitMatrix matrix = new MultiFormatWriter().encode(text, BarcodeFormat.QR_CODE, 512, 512, hints);
+                Bitmap bitmap = Bitmap.createBitmap(matrix.getWidth(), matrix.getHeight(), Bitmap.Config.ARGB_8888);
+                for (int y = 0; y < matrix.getHeight(); y++) {
+                    for (int x = 0; x < matrix.getWidth(); x++) {
+                        bitmap.setPixel(x, y, matrix.get(x, y) ? Color.BLACK : Color.WHITE);
+                    }
+                }
+                ByteArrayOutputStream output = new ByteArrayOutputStream();
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output);
+                bitmap.recycle();
+                lastQrPng = output.toByteArray();
+                return Base64.encodeToString(lastQrPng, Base64.NO_WRAP);
+            } catch (WriterException e) {
+                throw new IllegalArgumentException("Could not encode this text as a QR code.", e);
+            }
+        }
+
+        @JavascriptInterface
+        public void scanQr() {
+            runOnUiThread(() -> {
+                IntentIntegrator scanner = new IntentIntegrator(MainActivity.this);
+                scanner.setRequestCode(QR_SCAN_REQUEST);
+                scanner.setPrompt("Point the camera at a QR code");
+                scanner.setBeepEnabled(false);
+                scanner.setOrientationLocked(true);
+                scanner.setCaptureActivity(CaptureActivity.class);
+                scanner.initiateScan(Collections.singletonList("QR_CODE"));
+            });
+        }
+
+        @JavascriptInterface
+        public void saveQr() {
+            runOnUiThread(() -> {
+                if (lastQrPng == null) {
+                    notifyFeatureError("Generate a QR code before saving it.");
+                    return;
+                }
+                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("image/png");
+                intent.putExtra(Intent.EXTRA_TITLE, "cj-jibon-qr.png");
+                try {
+                    startActivityForResult(intent, QR_SAVE_REQUEST);
+                } catch (Exception e) {
+                    notifyFeatureError("Unable to open the system save dialog.");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void shareQr() {
+            runOnUiThread(() -> {
+                if (lastQrPng == null) {
+                    notifyFeatureError("Generate a QR code before sharing it.");
+                    return;
+                }
+                try {
+                    File directory = new File(getCacheDir(), "qr");
+                    if (!directory.exists() && !directory.mkdirs()) throw new IOException("Unable to create QR cache");
+                    File image = new File(directory, "cj-jibon-qr.png");
+                    try (OutputStream output = new FileOutputStream(image)) {
+                        output.write(lastQrPng);
+                    }
+                    Uri uri = FileProvider.getUriForFile(MainActivity.this,
+                            getPackageName() + ".fileprovider", image);
+                    Intent share = new Intent(Intent.ACTION_SEND);
+                    share.setType("image/png");
+                    share.putExtra(Intent.EXTRA_STREAM, uri);
+                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(share, "Share QR code"));
+                } catch (Exception e) {
+                    notifyFeatureError("Unable to share this QR code.");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String generatePassword(int length) {
+            if (length < 4 || length > 128) throw new IllegalArgumentException("Choose a length from 4 to 128.");
+            String upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+            String lower = "abcdefghijklmnopqrstuvwxyz";
+            String digits = "0123456789";
+            String symbols = "!@#$%^&*()-_=+[]{};:,.?";
+            String all = upper + lower + digits + symbols;
+            char[] password = new char[length];
+            password[0] = upper.charAt(secureRandom.nextInt(upper.length()));
+            password[1] = lower.charAt(secureRandom.nextInt(lower.length()));
+            password[2] = digits.charAt(secureRandom.nextInt(digits.length()));
+            password[3] = symbols.charAt(secureRandom.nextInt(symbols.length()));
+            for (int i = 4; i < length; i++) password[i] = all.charAt(secureRandom.nextInt(all.length()));
+            for (int i = password.length - 1; i > 0; i--) {
+                int j = secureRandom.nextInt(i + 1);
+                char value = password[i];
+                password[i] = password[j];
+                password[j] = value;
+            }
+            return new String(password);
+        }
+
+        @JavascriptInterface
+        public String getClipboardEntries() {
+            return readClipboardEntries().toString();
+        }
+
+        @JavascriptInterface
+        public void saveClipboardText(String text) {
+            if (!validClipboardText(text)) {
+                notifyFeatureError("Enter text up to 50,000 characters.");
+                return;
+            }
+            JSONArray entries = readClipboardEntries();
+            JSONObject item = new JSONObject();
+            try {
+                item.put("id", UUID.randomUUID().toString());
+                item.put("text", text);
+                item.put("updated", System.currentTimeMillis());
+                entries.put(0, item);
+                while (entries.length() > 200) entries.remove(entries.length() - 1);
+                saveClipboardEntries(entries);
+            } catch (JSONException e) {
+                notifyFeatureError("Could not save this clipboard item.");
+                return;
+            }
+            notifyClipboardChanged();
+        }
+
+        @JavascriptInterface
+        public void editClipboardText(String id, String text) {
+            if (id == null || id.length() > 64 || !validClipboardText(text)) {
+                notifyFeatureError("Enter text up to 50,000 characters.");
+                return;
+            }
+            JSONArray entries = readClipboardEntries();
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject item = entries.optJSONObject(i);
+                if (item != null && id.equals(item.optString("id"))) {
+                    item.remove("text");
+                    item.remove("updated");
+                    try {
+                        item.put("text", text);
+                        item.put("updated", System.currentTimeMillis());
+                    } catch (JSONException e) {
+                        notifyFeatureError("Could not update this clipboard item.");
+                        return;
+                    }
+                    saveClipboardEntries(entries);
+                    notifyClipboardChanged();
+                    return;
+                }
+            }
+            notifyFeatureError("Clipboard item was not found.");
+        }
+
+        @JavascriptInterface
+        public void deleteClipboardText(String id) {
+            if (id == null || id.length() > 64) return;
+            JSONArray entries = readClipboardEntries();
+            for (int i = entries.length() - 1; i >= 0; i--) {
+                JSONObject item = entries.optJSONObject(i);
+                if (item != null && id.equals(item.optString("id"))) entries.remove(i);
+            }
+            saveClipboardEntries(entries);
+            notifyClipboardChanged();
+        }
+
+        @JavascriptInterface
+        public void copyClipboardText(String text) {
+            if (!validClipboardText(text)) {
+                notifyFeatureError("Nothing to copy.");
+                return;
+            }
+            runOnUiThread(() -> {
+                try {
+                    ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("CJ JIBON", text));
+                    Toast.makeText(MainActivity.this, "Copied to clipboard", Toast.LENGTH_SHORT).show();
+                } catch (RuntimeException e) {
+                    notifyFeatureError("Android could not update the clipboard.");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void pasteClipboardText() {
+            runOnUiThread(() -> {
+                try {
+                    ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (!clipboard.hasPrimaryClip() || clipboard.getPrimaryClipDescription() == null ||
+                            !clipboard.getPrimaryClipDescription().hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)) {
+                        notifyFeatureError("No text is available on the system clipboard.");
+                        return;
+                    }
+                    ClipData clip = clipboard.getPrimaryClip();
+                    if (clip == null || clip.getItemCount() == 0) {
+                        notifyFeatureError("No text is available on the system clipboard.");
+                        return;
+                    }
+                    CharSequence value = clip.getItemAt(0).coerceToText(MainActivity.this);
+                    if (value == null || value.length() > 50000) {
+                        notifyFeatureError("Clipboard text is empty or too large.");
+                        return;
+                    }
+                    String escaped = JSONObject.quote(value.toString());
+                    webView.evaluateJavascript("window.onClipboardPaste(" + escaped + ")", null);
+                } catch (RuntimeException e) {
+                    notifyFeatureError("Android blocked access to the clipboard. Tap Paste while the app is open.");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void runSpeedTest() {
+            networkExecutor.execute(() -> {
+                try {
+                    JSONObject result = runNetworkSpeedTest();
+                    runOnUiThread(() -> {
+                        if (webView != null) webView.evaluateJavascript(
+                                "window.onSpeedTestResult(" + result.toString() + ")", null);
+                    });
+                } catch (Exception e) {
+                    notifyFeatureError("Speed test failed: " + safeErrorMessage(e));
+                    runOnUiThread(() -> {
+                        if (webView != null) webView.evaluateJavascript("window.onSpeedTestFinished()", null);
+                    });
+                }
+            });
+        }
+    }
+
     private final class PrivacyBridge {
         @JavascriptInterface
         public void pickMedia(String kind) {
@@ -171,6 +439,103 @@ public class MainActivity extends Activity {
         }
     }
 
+    private JSONArray readClipboardEntries() {
+        try {
+            return new JSONArray(clipPreferences.getString(CLIP_ITEMS_KEY, "[]"));
+        } catch (JSONException e) {
+            throw new IllegalStateException("Clipboard list is unreadable", e);
+        }
+    }
+
+    private boolean saveClipboardEntries(JSONArray entries) {
+        if (!clipPreferences.edit().putString(CLIP_ITEMS_KEY, entries.toString()).commit()) {
+            notifyFeatureError("Unable to save clipboard changes.");
+            return false;
+        }
+        return true;
+    }
+
+    private boolean validClipboardText(String text) {
+        return text != null && !text.trim().isEmpty() && text.length() <= 50000;
+    }
+
+    private JSONObject runNetworkSpeedTest() throws Exception {
+        long latencyTotal = 0;
+        for (int i = 0; i < 3; i++) latencyTotal += measureLatency();
+        long downloadBytes = 10_000_000L;
+        long downloadStart = System.nanoTime();
+        HttpURLConnection download = openSpeedConnection(
+                "https://speed.cloudflare.com/__down?bytes=" + downloadBytes, "GET");
+        long received = 0;
+        try (InputStream input = download.getInputStream()) {
+            byte[] buffer = new byte[32 * 1024];
+            int count;
+            while ((count = input.read(buffer)) != -1) received += count;
+        } finally {
+            download.disconnect();
+        }
+        double downloadSeconds = (System.nanoTime() - downloadStart) / 1_000_000_000.0;
+        if (received == 0) throw new IOException("The download test returned no data");
+
+        byte[] uploadBytes = new byte[2_000_000];
+        long uploadStart = System.nanoTime();
+        HttpURLConnection upload = openSpeedConnection("https://speed.cloudflare.com/__up", "POST");
+        upload.setDoOutput(true);
+        upload.setFixedLengthStreamingMode(uploadBytes.length);
+        try (OutputStream output = upload.getOutputStream()) {
+            output.write(uploadBytes);
+        }
+        int responseCode = upload.getResponseCode();
+        try (InputStream response = responseCode >= 400 ? upload.getErrorStream() : upload.getInputStream()) {
+            if (response != null) {
+                byte[] buffer = new byte[4096];
+                while (response.read(buffer) != -1) { }
+            }
+        } finally {
+            upload.disconnect();
+        }
+        double uploadSeconds = (System.nanoTime() - uploadStart) / 1_000_000_000.0;
+        if (responseCode < 200 || responseCode >= 300) {
+            throw new IOException("Upload test returned HTTP " + responseCode);
+        }
+
+        JSONObject result = new JSONObject();
+        result.put("latencyMs", latencyTotal / 3.0);
+        result.put("downloadMbps", received * 8.0 / downloadSeconds / 1_000_000.0);
+        result.put("uploadMbps", uploadBytes.length * 8.0 / uploadSeconds / 1_000_000.0);
+        return result;
+    }
+
+    private long measureLatency() throws IOException {
+        long start = System.nanoTime();
+        HttpURLConnection connection = openSpeedConnection(
+                "https://speed.cloudflare.com/__down?bytes=1000", "GET");
+        try (InputStream input = connection.getInputStream()) {
+            byte[] buffer = new byte[2048];
+            while (input.read(buffer) != -1) { }
+        } finally {
+            connection.disconnect();
+        }
+        return (System.nanoTime() - start) / 1_000_000L;
+    }
+
+    private HttpURLConnection openSpeedConnection(String address, String method) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
+        connection.setRequestMethod(method);
+        connection.setConnectTimeout(15000);
+        connection.setReadTimeout(20000);
+        connection.setUseCaches(false);
+        connection.setRequestProperty("User-Agent", "CJ-JIBON-Android/1.0.1");
+        if ("POST".equals(method)) connection.setRequestProperty("Content-Type", "application/octet-stream");
+        return connection;
+    }
+
+    private String safeErrorMessage(Exception error) {
+        String message = error.getMessage();
+        if (message == null || message.trim().isEmpty()) return "check your connection and try again";
+        return message.length() > 120 ? message.substring(0, 120) : message;
+    }
+
     private void launchMediaPicker(String kind) {
         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
         intent.setType("photo".equals(kind) ? "image/*" : "video/*");
@@ -187,6 +552,26 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == QR_SCAN_REQUEST) {
+            IntentResult scan = IntentIntegrator.parseActivityResult(requestCode, resultCode, data);
+            if (scan != null && scan.getContents() != null) {
+                String escaped = JSONObject.quote(scan.getContents());
+                webView.evaluateJavascript("window.onQrScanResult(" + escaped + ")", null);
+            }
+            return;
+        }
+        if (requestCode == QR_SAVE_REQUEST) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null && lastQrPng != null) {
+                try (OutputStream output = getContentResolver().openOutputStream(data.getData())) {
+                    if (output == null) throw new IOException("Unable to open selected save location");
+                    output.write(lastQrPng);
+                    Toast.makeText(this, "QR code saved", Toast.LENGTH_SHORT).show();
+                } catch (IOException e) {
+                    notifyFeatureError("Could not save the QR code.");
+                }
+            }
+            return;
+        }
         if (requestCode == FILE_REQUEST && fileCallback != null) {
             Uri[] result = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
             fileCallback.onReceiveValue(result);
@@ -463,6 +848,20 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void notifyClipboardChanged() {
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript("window.onClipboardChanged()", null);
+        });
+    }
+
+    private void notifyFeatureError(String message) {
+        runOnUiThread(() -> {
+            if (webView == null) return;
+            String escaped = JSONObject.quote(message == null ? "Operation failed." : message);
+            webView.evaluateJavascript("window.onAppError(" + escaped + ")", null);
+        });
+    }
+
     private byte[] readAll(InputStream input) throws IOException {
         java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
         byte[] buffer = new byte[16 * 1024];
@@ -504,6 +903,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (fileCallback != null) fileCallback.onReceiveValue(null);
         mediaExecutor.shutdown();
+        networkExecutor.shutdown();
         if (webView != null) webView.destroy();
         super.onDestroy();
     }

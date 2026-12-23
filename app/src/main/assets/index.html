@@ -94,6 +94,37 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 </div></nav>
 <script>
 const $=id=>document.getElementById(id);
+function installUtilityScreen(){
+  const home=$('home'),main=document.querySelector('main');
+  home.insertAdjacentHTML('beforeend','<div class="card" style="margin-top:12px"><h3>NEW TOOLS</h3><p>QR codes, passwords, clipboard and network speed.</p><button class="btn secondary" onclick="showScreen(&quot;tools&quot;)">OPEN TOOLS</button></div>');
+  const screen=document.createElement('section');
+  screen.className='screen';screen.id='tools';
+  screen.innerHTML='<h2 class="section-title">TOOLS</h2><p class="section-sub">Private, on-demand utilities.</p>'+
+    '<div class="card"><h3>QR SCANNER &amp; GENERATOR</h3><textarea class="field" id="qrInput" maxlength="2000" placeholder="Enter text or a URL to encode"></textarea><div class="btnrow"><button class="btn" id="qrGenerate">GENERATE</button><button class="btn secondary" id="qrScan">SCAN WITH CAMERA</button><button class="btn secondary" id="qrSave">SAVE IMAGE</button><button class="btn secondary" id="qrShare">SHARE</button></div><p class="small" id="qrStatus">Camera starts only when you tap Scan.</p><img id="qrImage" alt="Generated QR code" hidden style="display:block;max-width:100%;width:240px;margin:12px auto;background:#fff;padding:8px;border-radius:8px"></div>'+
+    '<div class="card" style="margin-top:12px"><h3>SECURE PASSWORD</h3><label class="small" for="passwordLength">LENGTH (4–128)</label><input class="field" id="passwordLength" type="number" min="4" max="128" value="16"><div class="btnrow"><button class="btn" id="passwordGenerate">GENERATE PASSWORD</button><button class="btn secondary" id="passwordCopy">COPY</button></div><input class="field" id="passwordOutput" readonly aria-label="Generated password" autocomplete="off"><p class="small">Generated on request and not saved automatically.</p></div>'+
+    '<div class="card" style="margin-top:12px"><h3>CLIPBOARD MANAGER</h3><textarea class="field" id="clipboardInput" maxlength="50000" placeholder="Paste or type text to save"></textarea><div class="btnrow"><button class="btn" id="clipboardSave">SAVE TEXT</button><button class="btn secondary" id="clipboardPaste">PASTE FROM SYSTEM</button></div><p class="small">Clipboard is read only after you tap Paste; there is no background monitoring.</p><div id="clipboardList" class="filelist"></div></div>'+
+    '<div class="card" style="margin-top:12px"><h3>NETWORK SPEED TEST</h3><p>Uses Cloudflare speed-test servers. Starts only when requested and transfers up to 12 MB.</p><button class="btn" id="speedStart">START SPEED TEST</button><p class="small" id="speedStatus">Download, upload and latency results appear here.</p><div class="item"><span>Download</span><strong id="downloadResult">—</strong></div><div class="item"><span>Upload</span><strong id="uploadResult">—</strong></div><div class="item"><span>Latency</span><strong id="latencyResult">—</strong></div></div>';
+  main.append(screen);
+  $('qrGenerate').onclick=generateQr;$('qrScan').onclick=scanQr;$('qrSave').onclick=()=>featureCall('saveQr');$('qrShare').onclick=()=>featureCall('shareQr');
+  $('passwordGenerate').onclick=generatePassword;$('passwordCopy').onclick=copyGeneratedPassword;
+  $('clipboardSave').onclick=saveClipboardEntry;$('clipboardPaste').onclick=()=>featureCall('pasteClipboardText');
+  $('speedStart').onclick=startSpeedTest;
+  refreshClipboardEntries();
+}
+function featureCall(method,...args){if(!window.AppFeatures){alert('This feature is available in the Android app.');return;}try{return window.AppFeatures[method](...args);}catch(e){alert(e.message||'The operation could not be completed.');}}
+function generateQr(){const text=$('qrInput').value;if(!text.trim()){ $('qrStatus').textContent='Enter text or a URL first.';return;}try{const image=featureCall('generateQr',text);if(!image)return;$('qrImage').src='data:image/png;base64,'+image;$('qrImage').hidden=false;$('qrStatus').textContent='QR code generated. Save or share it using the buttons above.';}catch(e){$('qrStatus').textContent=e.message||'Could not generate the QR code.';}}
+function scanQr(){if(!window.AppFeatures){$('qrStatus').textContent='Camera scanning is available in the Android app.';return;}$('qrStatus').textContent='Opening camera… permission is requested only for scanning.';featureCall('scanQr');}
+function generatePassword(){const length=Number($('passwordLength').value);if(!Number.isInteger(length)||length<4||length>128){alert('Choose a password length from 4 to 128.');return;}const password=featureCall('generatePassword',length);if(password)$('passwordOutput').value=password;}
+function copyGeneratedPassword(){const password=$('passwordOutput').value;if(!password){alert('Generate a password first.');return;}featureCall('copyClipboardText',password);}
+function saveClipboardEntry(){const text=$('clipboardInput').value;if(!text.trim()){alert('Enter or paste text to save.');return;}featureCall('saveClipboardText',text);$('clipboardInput').value='';}
+function refreshClipboardEntries(){if(!window.AppFeatures)return;try{const items=JSON.parse(window.AppFeatures.getClipboardEntries()||'[]'),list=$('clipboardList');list.replaceChildren();if(!items.length){list.textContent='No saved clipboard text.';return;}items.forEach(item=>{const box=document.createElement('div');box.className='note';const text=document.createElement('p');text.textContent=item.text;const buttons=document.createElement('div');buttons.className='btnrow';const copy=document.createElement('button');copy.className='btn secondary';copy.textContent='COPY';copy.onclick=()=>featureCall('copyClipboardText',item.text);const edit=document.createElement('button');edit.className='btn secondary';edit.textContent='EDIT';edit.onclick=()=>{const editor=document.createElement('textarea');editor.className='field';editor.maxLength=50000;editor.value=item.text;const save=document.createElement('button');save.className='btn';save.textContent='SAVE EDIT';save.onclick=()=>featureCall('editClipboardText',item.id,editor.value);text.replaceWith(editor);edit.replaceWith(save);};const remove=document.createElement('button');remove.className='btn danger';remove.textContent='DELETE';remove.onclick=()=>featureCall('deleteClipboardText',item.id);buttons.append(copy,edit,remove);box.append(text,buttons);list.append(box);});}catch(e){$('clipboardList').textContent='Unable to load clipboard entries.';}}
+function startSpeedTest(){const button=$('speedStart');if(!window.AppFeatures){$('speedStatus').textContent='Speed testing is available in the Android app.';return;}button.disabled=true;$('speedStatus').textContent='Testing latency, download and upload…';$('downloadResult').textContent='—';$('uploadResult').textContent='—';$('latencyResult').textContent='—';featureCall('runSpeedTest');}
+window.onQrScanResult=text=>{$('qrInput').value=text;$('qrStatus').textContent='Scanned successfully.';};
+window.onClipboardChanged=refreshClipboardEntries;
+window.onClipboardPaste=text=>{$('clipboardInput').value=text;$('clipboardInput').focus();};
+window.onSpeedTestResult=result=>{$('downloadResult').textContent=result.downloadMbps.toFixed(2)+' Mbps';$('uploadResult').textContent=result.uploadMbps.toFixed(2)+' Mbps';$('latencyResult').textContent=result.latencyMs.toFixed(0)+' ms';$('speedStatus').textContent='Speed test completed.';$('speedStart').disabled=false;};
+window.onSpeedTestFinished=()=>{$('speedStart').disabled=false;};
+window.onAppError=message=>{alert(message);if($('speedStart'))$('speedStart').disabled=false;};
 let selectedFiles=[];
 let privateMedia=[];
 let currentMediaKind='photo';
@@ -122,7 +153,7 @@ function saveSettings(){localStorage.setItem('cjjibon_settings',JSON.stringify(s
 function resetSettings(){settings={matrix:true,leaves:true,speed:1};saveSettings();}
 function updateDeviceInfo(){$('platform').textContent=navigator.platform||'Not provided';$('screenSize').textContent=screen.width+' × '+screen.height;$('language').textContent=navigator.language||'Unknown';$('online').textContent=navigator.onLine?'ONLINE':'OFFLINE';}
 window.addEventListener('online',updateDeviceInfo);window.addEventListener('offline',updateDeviceInfo);
-renderNotes();renderFiles();saveSettings();updateDeviceInfo();refreshPrivateMedia();showMediaKind('photo');
+installUtilityScreen();renderNotes();renderFiles();saveSettings();updateDeviceInfo();refreshPrivateMedia();showMediaKind('photo');
 window.addEventListener('keydown',event=>{if(event.key==='Escape')closeMediaViewer();});
 function tickClock(){$('clock').textContent=new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});}
 tickClock();setInterval(tickClock,1000);

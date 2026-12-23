@@ -12,13 +12,13 @@ The Android project is under `app/`; the original root-level source and design
 files are retained.
 
 Package: `com.cjjibon.livematrix`
-Version: `1.0.0`
+Version: `1.0.1` (version code `2`)
 
 ## Current scope
-The Matrix animation, poster, dashboard, browser-local notes, and Documents file picker/preview are included.
+The Matrix animation, poster, dashboard, browser-local notes, and Documents file picker/preview are included. The Tools screen adds QR generation/scanning, secure non-persisted password generation, an explicitly user-operated clipboard manager, and an on-demand Cloudflare network speed test.
 The Security screen imports photos and videos through Android's system picker and copies them into the app's private, no-backup storage. It includes in-app viewing/playback, video thumbnails, and a recoverable Trash. Removing an item from the library does not delete the original or the private copy.
 
-Private media is app-private but is not encrypted and is not protected by an app lock. The picker grants access only to media the user selects; the app does not request broad photo/video storage permissions. This is a debug build and is not signed for Play Store release.
+Private media is app-private but is not encrypted and is not protected by an app lock. The picker grants access only to media the user selects; the app does not request broad photo/video storage permissions. Clipboard text is read only after the user taps Paste; there is no clipboard monitoring. Camera access is requested by the scanner only when scanning starts. The speed test transfers up to 12 MB only after the user starts it. This is a debug build and is not signed for Play Store release.
 
 
 ## Launcher poster
