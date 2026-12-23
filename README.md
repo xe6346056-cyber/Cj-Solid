@@ -16,9 +16,11 @@ Version: `1.0.0`
 
 ## Current scope
 The Matrix animation, poster, dashboard, browser-local notes, and Documents file picker/preview are included.
-The Security screen imports photos and videos through Android's system picker and copies them into the app's private, no-backup storage. It includes in-app viewing/playback, video thumbnails, and a recoverable Trash. Removing an item from the library does not delete the original or the private copy.
+The Security/Privacy section is gated by a 4- or 6-digit PIN encrypted with an AES key stored in Android Keystore. Existing PINs are retained; the setup flow appears only when no PIN has been configured. Leaving the section locks it again. The PIN can be changed or removed from its settings.
 
-Private media is app-private but is not encrypted and is not protected by an app lock. The picker grants access only to media the user selects; the app does not request broad photo/video storage permissions. This is a debug build and is not signed for Play Store release.
+The section imports photos and videos through Android's system picker and copies them into the app's private, no-backup storage. It includes in-app viewing/playback, video thumbnails, and a recoverable Trash. Removing an item from the library does not delete the original or the private copy.
+
+Private media is app-private but is not encrypted. The picker grants access only to media the user selects; the app does not request broad photo/video storage permissions. This is a debug build and is not signed for Play Store release.
 
 
 ## Launcher poster

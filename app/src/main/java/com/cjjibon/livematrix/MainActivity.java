@@ -49,6 +49,7 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
+    private SecurityBridge securityBridge;
     private final ExecutorService mediaExecutor = Executors.newSingleThreadExecutor();
     private File mediaDirectory;
     private SharedPreferences mediaPreferences;
@@ -73,7 +74,9 @@ public class MainActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(true);
         settings.setMediaPlaybackRequiresUserGesture(true);
+        securityBridge = new SecurityBridge(this);
         webView.addJavascriptInterface(new PrivacyBridge(), "PrivacyStore");
+        webView.addJavascriptInterface(securityBridge, "SecurityBridge");
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -88,6 +91,10 @@ public class MainActivity extends Activity {
                 String[] parts = url.getPathSegments().toArray(new String[0]);
                 if (parts.length != 2 || !("media".equals(parts[0]) || "thumb".equals(parts[0]))) {
                     return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
+                            Collections.<String, String>emptyMap(), null);
+                }
+                if (!securityBridge.isAuthorized()) {
+                    return new WebResourceResponse("text/plain", "UTF-8", 403, "Privacy is locked",
                             Collections.<String, String>emptyMap(), null);
                 }
                 File file = findMediaFile(parts[1], "thumb".equals(parts[0]));
@@ -134,6 +141,10 @@ public class MainActivity extends Activity {
     private final class PrivacyBridge {
         @JavascriptInterface
         public void pickMedia(String kind) {
+            if (!securityBridge.isAuthorized()) {
+                notifyMediaError("Unlock Privacy before accessing private media.");
+                return;
+            }
             if (!"photo".equals(kind) && !"video".equals(kind)) {
                 notifyMediaError("Choose either photos or videos.");
                 return;
@@ -143,11 +154,18 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String getMediaItems() {
+            if (!securityBridge.isAuthorized()) {
+                throw new IllegalStateException("Privacy is locked.");
+            }
             return mediaItemsJson().toString();
         }
 
         @JavascriptInterface
         public void setDeleted(String id, boolean deleted) {
+            if (!securityBridge.isAuthorized()) {
+                notifyMediaError("Unlock Privacy before changing private media.");
+                return;
+            }
             if (id == null || id.length() > 64) return;
             mediaExecutor.execute(() -> {
                 JSONArray items = readItems();
