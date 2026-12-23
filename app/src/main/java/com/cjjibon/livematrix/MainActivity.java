@@ -12,10 +12,24 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.app.ActivityManager;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.wifi.WifiManager;
+import android.content.IntentFilter;
 import android.os.Bundle;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Environment;
+import android.os.StatFs;
 import android.provider.OpenableColumns;
 import android.widget.Toast;
 import androidx.core.content.FileProvider;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import com.google.zxing.BarcodeFormat;
 import com.google.zxing.EncodeHintType;
 import com.google.zxing.MultiFormatWriter;
@@ -65,11 +79,14 @@ public class MainActivity extends Activity {
     private static final int VIDEO_PICK_REQUEST = 1003;
     private static final int QR_SCAN_REQUEST = 1004;
     private static final int QR_SAVE_REQUEST = 1005;
+    private static final int WIFI_PERMISSION_REQUEST = 1006;
     private static final String APP_HOST = "cj-privacy.local";
     private static final String PREFS_NAME = "private_media";
     private static final String ITEMS_KEY = "items";
     private static final String CLIP_PREFS_NAME = "clipboard_manager";
     private static final String CLIP_ITEMS_KEY = "entries";
+    private static final String APP_LOCK_PREFS_NAME = "app_lock";
+    private static final String PROTECTED_APPS_KEY = "protected_apps";
 
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
@@ -169,6 +186,237 @@ public class MainActivity extends Activity {
     }
 
     private final class AppBridge {
+        @JavascriptInterface
+        public String getWifiInfo() {
+            if (ContextCompat.checkSelfPermission(MainActivity.this,
+                    android.Manifest.permission.ACCESS_FINE_LOCATION)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                JSONObject result = new JSONObject();
+                try {
+                    result.put("status", "permission_required");
+                    result.put("message", "Location permission is required to read the current Wi-Fi network.");
+                } catch (JSONException ignored) { }
+                return result.toString();
+            }
+            try {
+                JSONObject result = new JSONObject();
+                ConnectivityManager connectivity =
+                        (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                WifiManager wifi = (WifiManager) getApplicationContext()
+                        .getSystemService(Context.WIFI_SERVICE);
+                boolean wifiEnabled = wifi != null && wifi.isWifiEnabled();
+                boolean connected = false;
+                if (connectivity != null) {
+                    Network network = connectivity.getActiveNetwork();
+                    NetworkCapabilities capabilities = network == null ? null
+                            : connectivity.getNetworkCapabilities(network);
+                    connected = capabilities != null
+                            && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+                }
+                result.put("wifiEnabled", wifiEnabled);
+                result.put("connected", connected);
+                if (connected && wifi != null) {
+                    android.net.wifi.WifiInfo info = wifi.getConnectionInfo();
+                    String ssid = info.getSSID();
+                    if (ssid != null) ssid = ssid.replaceAll("^\"|\"$", "");
+                    if ("<unknown ssid>".equalsIgnoreCase(ssid)) ssid = "Unavailable";
+                    result.put("ssid", ssid);
+                    result.put("bssid", info.getBSSID());
+                    result.put("rssi", info.getRssi());
+                    result.put("linkSpeedMbps", info.getLinkSpeed());
+                    int frequency = info.getFrequency();
+                    result.put("frequencyMHz", frequency);
+                    result.put("band", frequency >= 5925 ? "6 GHz" :
+                            frequency >= 4900 ? "5 GHz" : frequency > 0 ? "2.4 GHz" : "Unavailable");
+                    result.put("networkId", info.getNetworkId());
+                } else {
+                    result.put("ssid", "Not connected");
+                    result.put("bssid", "Unavailable");
+                    result.put("rssi", 0);
+                    result.put("linkSpeedMbps", 0);
+                    result.put("frequencyMHz", 0);
+                    result.put("band", "Unavailable");
+                }
+                result.put("status", "ok");
+                return result.toString();
+            } catch (Exception e) {
+                JSONObject result = new JSONObject();
+                try {
+                    result.put("status", "error");
+                    result.put("message", "Unable to read Wi-Fi information.");
+                } catch (JSONException ignored) { }
+                return result.toString();
+            }
+        }
+
+        @JavascriptInterface
+        public void requestWifiPermission() {
+            runOnUiThread(() -> {
+                if (ContextCompat.checkSelfPermission(MainActivity.this,
+                        android.Manifest.permission.ACCESS_FINE_LOCATION)
+                        == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    webView.evaluateJavascript("window.onWifiPermissionResult(true)", null);
+                    return;
+                }
+                ActivityCompat.requestPermissions(MainActivity.this,
+                        new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                android.Manifest.permission.ACCESS_COARSE_LOCATION},
+                        WIFI_PERMISSION_REQUEST);
+            });
+        }
+
+        @JavascriptInterface
+        public String getDeviceMonitor() {
+            JSONObject result = new JSONObject();
+            try {
+                ActivityManager activity = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+                ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+                if (activity != null) activity.getMemoryInfo(memory);
+
+                StatFs internal = new StatFs(Environment.getDataDirectory().getAbsolutePath());
+                long blockSize = internal.getBlockSizeLong();
+                long total = internal.getBlockCountLong() * blockSize;
+                long available = internal.getAvailableBlocksLong() * blockSize;
+
+                Intent batteryIntent = registerReceiver(null,
+                        new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                int level = -1;
+                boolean charging = false;
+                if (batteryIntent != null) {
+                    level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                            * 100 / Math.max(1,
+                            batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100));
+                    int status = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                    int chargePlug = batteryIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1);
+                    charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                            || status == BatteryManager.BATTERY_STATUS_FULL
+                            || chargePlug == BatteryManager.BATTERY_PLUGGED_AC
+                            || chargePlug == BatteryManager.BATTERY_PLUGGED_USB
+                            || chargePlug == BatteryManager.BATTERY_PLUGGED_WIRELESS;
+                }
+
+                String loadAverage = "Unavailable";
+                try (java.util.Scanner scanner =
+                             new java.util.Scanner(new java.io.File("/proc/loadavg"))) {
+                    if (scanner.hasNextLine()) {
+                        String[] parts = scanner.nextLine().trim().split("\\s+");
+                        if (parts.length >= 3) {
+                            loadAverage = parts[0] + ", " + parts[1] + ", " + parts[2];
+                        }
+                    }
+                } catch (IOException ignored) { }
+
+                result.put("ramTotalBytes", memory.totalMem);
+                result.put("ramAvailableBytes", memory.availMem);
+                result.put("ramUsedBytes", memory.totalMem - memory.availMem);
+                result.put("ramLowMemory", memory.lowMemory);
+                result.put("storageTotalBytes", total);
+                result.put("storageAvailableBytes", available);
+                result.put("storageUsedBytes", total - available);
+                result.put("batteryPercent", level);
+                result.put("charging", charging);
+                result.put("cpuCores", Runtime.getRuntime().availableProcessors());
+                result.put("cpuArchitecture", Build.SUPPORTED_ABIS.length > 0
+                        ? Build.SUPPORTED_ABIS[0] : Build.CPU_ABI);
+                result.put("cpuLoadAverage", loadAverage);
+                result.put("status", "ok");
+            } catch (Exception e) {
+                try {
+                    result.put("status", "error");
+                    result.put("message", "Unable to read live device information.");
+                } catch (JSONException ignored) { }
+            }
+            return result.toString();
+        }
+
+        @JavascriptInterface
+        public String getInstalledApps() {
+            JSONArray result = new JSONArray();
+            PackageManager manager = getPackageManager();
+            Intent launcher = new Intent(Intent.ACTION_MAIN);
+            launcher.addCategory(Intent.CATEGORY_LAUNCHER);
+            List<android.content.pm.ResolveInfo> resolved =
+                    manager.queryIntentActivities(launcher, PackageManager.MATCH_ALL);
+            SharedPreferences protectedPrefs =
+                    getSharedPreferences(APP_LOCK_PREFS_NAME, MODE_PRIVATE);
+            java.util.Set<String> protectedApps = protectedPrefs
+                    .getStringSet(PROTECTED_APPS_KEY, Collections.<String>emptySet());
+            Collections.sort(resolved, (left, right) -> {
+                String leftLabel = String.valueOf(left.loadLabel(manager));
+                String rightLabel = String.valueOf(right.loadLabel(manager));
+                return leftLabel.compareToIgnoreCase(rightLabel);
+            });
+            for (android.content.pm.ResolveInfo resolveInfo : resolved) {
+                if (resolveInfo.activityInfo == null) continue;
+                String packageName = resolveInfo.activityInfo.packageName;
+                if (packageName.equals(getPackageName())) continue;
+                try {
+                    JSONObject app = new JSONObject();
+                    app.put("packageName", packageName);
+                    app.put("label", resolveInfo.loadLabel(manager).toString());
+                    app.put("protected", protectedApps.contains(packageName));
+                    result.put(app);
+                } catch (JSONException ignored) { }
+            }
+            return result.toString();
+        }
+
+        @JavascriptInterface
+        public void setProtectedApp(String packageName, boolean protectedApp) {
+            if (packageName == null || packageName.length() > 256) return;
+            SharedPreferences preferences =
+                    getSharedPreferences(APP_LOCK_PREFS_NAME, MODE_PRIVATE);
+            java.util.Set<String> current = new java.util.HashSet<>(
+                    preferences.getStringSet(PROTECTED_APPS_KEY,
+                            Collections.<String>emptySet()));
+            if (protectedApp) current.add(packageName);
+            else current.remove(packageName);
+            preferences.edit().putStringSet(PROTECTED_APPS_KEY, current).commit();
+        }
+
+        @JavascriptInterface
+        public String authenticateAndLaunchApp(String packageName, String pin) {
+            if (packageName == null || packageName.length() > 256
+                    || !isValidProtectedApp(packageName)) {
+                return "invalid";
+            }
+            SharedPreferences preferences =
+                    getSharedPreferences(APP_LOCK_PREFS_NAME, MODE_PRIVATE);
+            java.util.Set<String> protectedApps = preferences
+                    .getStringSet(PROTECTED_APPS_KEY, Collections.<String>emptySet());
+            if (!protectedApps.contains(packageName)) return "not_protected";
+            String auth = securityBridge.verifyPin(pin);
+            if (!"ok".equals(auth)) return auth;
+            runOnUiThread(() -> {
+                Intent intent = getPackageManager().getLaunchIntentForPackage(packageName);
+                if (intent == null) {
+                    notifyFeatureError("This app is installed but has no launchable interface.");
+                    return;
+                }
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+            });
+            return "ok";
+        }
+
+        @JavascriptInterface
+        public String launchApp(String packageName) {
+            if (packageName == null || packageName.length() > 256
+                    || !isValidProtectedApp(packageName)) {
+                return "invalid";
+            }
+            runOnUiThread(() -> {
+                Intent intent = getPackageManager().getLaunchIntentForPackage(packageName);
+                if (intent == null) {
+                    notifyFeatureError("This app is installed but has no launchable interface.");
+                    return;
+                }
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+            });
+            return "ok";
+        }
+
         @JavascriptInterface
         public String generateQr(String text) {
             if (text == null || text.trim().isEmpty() || text.length() > 2000) {
@@ -543,7 +791,7 @@ public class MainActivity extends Activity {
         connection.setConnectTimeout(15000);
         connection.setReadTimeout(20000);
         connection.setUseCaches(false);
-        connection.setRequestProperty("User-Agent", "CJ-JIBON-Android/1.0.1");
+        connection.setRequestProperty("User-Agent", "CJ-JIBON-Android/1.0.2");
         if ("POST".equals(method)) connection.setRequestProperty("Content-Type", "application/octet-stream");
         return connection;
     }
@@ -564,6 +812,34 @@ public class MainActivity extends Activity {
             startActivityForResult(intent, "photo".equals(kind) ? PHOTO_PICK_REQUEST : VIDEO_PICK_REQUEST);
         } catch (Exception e) {
             notifyMediaError("No compatible media picker is available.");
+        }
+    }
+
+    private boolean isValidProtectedApp(String packageName) {
+        try {
+            PackageManager manager = getPackageManager();
+            for (android.content.pm.ResolveInfo resolveInfo :
+                    manager.queryIntentActivities(
+                            new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+                            PackageManager.MATCH_ALL)) {
+                if (resolveInfo.activityInfo != null
+                        && packageName.equals(resolveInfo.activityInfo.packageName)) {
+                    return true;
+                }
+            }
+        } catch (RuntimeException ignored) { }
+        return false;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == WIFI_PERMISSION_REQUEST) {
+            boolean granted = grantResults.length > 0
+                    && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            webView.evaluateJavascript(
+                    "window.onWifiPermissionResult(" + granted + ")", null);
         }
     }
 

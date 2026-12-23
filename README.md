@@ -5,14 +5,14 @@ This project wraps the current HTML prototype and embedded founder poster in an 
 ## Build with GitHub Actions
 The workflow builds the Android `:app` module on pushes to `main`, pull requests,
 or manual runs from the **Actions** tab. Download the
-`CJ-JIBON-1.0.1-debug-apk` artifact from a successful run and extract
+`CJ-JIBON-1.0.2-debug-apk` artifact from a successful run and extract
 `app-debug.apk`.
 
 The Android project is under `app/`; the original root-level source and design
 files are retained.
 
 Package: `com.cjjibon.livematrix`
-Version: `1.0.1` (version code `2`)
+Version: `1.0.2` (version code `3`)
 
 ## Current scope
 The Matrix animation, poster, dashboard, browser-local notes, and Documents file picker/preview are included. The Tools screen adds QR generation/scanning, secure non-persisted password generation, an explicitly user-operated clipboard manager, and an on-demand Cloudflare network speed test.
